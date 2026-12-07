@@ -13,7 +13,7 @@ import (
 	eth2v1 "github.com/ethpandaops/go-eth2-client/api/v1"
 	"github.com/ethpandaops/go-eth2-client/spec/gloas"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
-	"github.com/ethpandaops/xatu/pkg/proto/xatu"
+	"github.com/ethpandaops/xatu/v2/pkg/proto/xatu"
 	"github.com/jellydator/ttlcache/v3"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"

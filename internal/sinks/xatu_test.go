@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ethpandaops/contributoor/pkg/config/v1"
-	"github.com/ethpandaops/xatu/pkg/proto/xatu"
+	"github.com/ethpandaops/xatu/v2/pkg/proto/xatu"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

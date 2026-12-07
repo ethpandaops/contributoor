@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/ethpandaops/contributoor/internal/events"
-	"github.com/ethpandaops/xatu/pkg/proto/xatu"
+	"github.com/ethpandaops/xatu/v2/pkg/proto/xatu"
 	"github.com/jellydator/ttlcache/v3"
 	"github.com/mitchellh/hashstructure/v2"
 	"github.com/sirupsen/logrus"

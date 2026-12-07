@@ -6,7 +6,7 @@ import (
 
 	"github.com/ethpandaops/beacon/pkg/beacon"
 	"github.com/ethpandaops/ethwallclock"
-	"github.com/ethpandaops/xatu/pkg/proto/xatu"
+	"github.com/ethpandaops/xatu/v2/pkg/proto/xatu"
 )
 
 //go:generate mockgen -package mock -destination mock/event.mock.go github.com/ethpandaops/contributoor/internal/events Event

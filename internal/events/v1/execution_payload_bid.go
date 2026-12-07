@@ -6,8 +6,8 @@ import (
 
 	"github.com/ethpandaops/contributoor/internal/events"
 	"github.com/ethpandaops/go-eth2-client/spec/gloas"
-	xatuethv1 "github.com/ethpandaops/xatu/pkg/proto/eth/v1"
-	"github.com/ethpandaops/xatu/pkg/proto/xatu"
+	xatuethv1 "github.com/ethpandaops/xatu/v2/pkg/proto/eth/v1"
+	"github.com/ethpandaops/xatu/v2/pkg/proto/xatu"
 	"github.com/google/uuid"
 	"github.com/jellydator/ttlcache/v3"
 	"github.com/sirupsen/logrus"
