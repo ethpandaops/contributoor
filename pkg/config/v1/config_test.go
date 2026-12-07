@@ -140,6 +140,14 @@ func TestParseAddress(t *testing.T) {
 			expectedPort: "8080",
 		},
 		{
+			name:         "url without port returns default port",
+			address:      "http://example.com",
+			defaultHost:  "127.0.0.1",
+			defaultPort:  "9090",
+			expectedHost: "example.com",
+			expectedPort: "9090",
+		},
+		{
 			name:         "invalid address returns defaults",
 			address:      "not:a:valid:address",
 			defaultHost:  "127.0.0.1",

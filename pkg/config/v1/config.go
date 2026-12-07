@@ -125,6 +125,9 @@ func ParseAddress(address, defaultHost, defaultPort string) (host, port string) 
 		if e == nil {
 			return h, p
 		}
+
+		// URL without a port.
+		return u.Hostname(), defaultPort
 	}
 
 	// Try to split raw host:port.
