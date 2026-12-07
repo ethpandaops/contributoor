@@ -79,7 +79,7 @@ jobs:
             -v "${HOME}/.docker:/root/.docker" \
             -v /var/run/docker.sock:/var/run/docker.sock \
             -e RELEASE_SUFFIX=${{ env.RELEASE_SUFFIX }} \
-            -e GOTOOLCHAIN=go1.26.11 \
+            -e GOTOOLCHAIN=go1.26.10 \
             goreleaser/goreleaser-cross:v1.27.3 release --clean --config .goreleaser.yaml.new
 
       - name: Mirror to Docker Hub

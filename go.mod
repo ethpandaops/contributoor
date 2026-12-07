@@ -1,6 +1,6 @@
 module github.com/ethpandaops/contributoor
 
-go 1.26.11
+go 1.26.10
 
 require (
 	buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2
@@ -12,7 +12,7 @@ require (
 	github.com/ethpandaops/ethereum-package-go v0.10.0
 	github.com/ethpandaops/ethwallclock v0.4.0
 	github.com/ethpandaops/go-eth2-client v0.1.11
-	github.com/ethpandaops/xatu/v2 v2.0.4-0.20261207024930-131f73e29e7e
+	github.com/ethpandaops/xatu/v2 v2.1.0
 	github.com/go-co-op/gocron/v2 v2.22.0
 	github.com/google/uuid v1.6.0
 	github.com/jellydator/ttlcache/v3 v3.4.1
