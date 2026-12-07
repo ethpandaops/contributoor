@@ -58,7 +58,7 @@ func (e *FinalizedCheckpointEvent) Decorated() *xatu.DecoratedEvent {
 		Meta: e.Meta(),
 		Event: &xatu.Event{
 			Name:     xatu.Event_BEACON_API_ETH_V1_EVENTS_FINALIZED_CHECKPOINT_V2,
-			DateTime: timestamppb.New(e.Time()),
+			DateTime: timestamppb.New(e.recvTime),
 			Id:       uuid.New().String(),
 		},
 		Data: &xatu.DecoratedEvent_EthV1EventsFinalizedCheckpointV2{

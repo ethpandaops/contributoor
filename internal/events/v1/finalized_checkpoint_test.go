@@ -184,3 +184,20 @@ func TestFinalizedCheckpointEvent_IgnoreUsesNetworkSlotsPerEpoch(t *testing.T) {
 		})
 	}
 }
+
+func TestFinalizedCheckpointEvent_DecoratedDateTimeIsReceiveTime(t *testing.T) {
+	// The receive time is the clock drift corrected time, which can differ
+	// from the local clock.
+	recvTime := time.Now().Add(3 * time.Second)
+
+	event := NewFinalizedCheckpointEvent(
+		logrus.New(),
+		nil,
+		ttlcache.New[string, time.Time](),
+		&xatu.Meta{Client: &xatu.ClientMeta{}},
+		&eth2v1.FinalizedCheckpointEvent{Epoch: 2, Block: phase0.Root{0x1}},
+		recvTime,
+	)
+
+	require.True(t, recvTime.Equal(event.Decorated().GetEvent().GetDateTime().AsTime()))
+}
