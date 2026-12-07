@@ -71,6 +71,25 @@ func TestNewConfigFromPath_NonExistentFile(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestNewConfigFromPath_OutputServerAddress(t *testing.T) {
+	for _, address := range []string{
+		"xatu.primary.production.platform.ethpandaops.io:443",
+		"10.0.0.5:8080",
+		"[2001:db8::1]:443",
+		"xatu_server:8080",
+	} {
+		t.Run(address, func(t *testing.T) {
+			tmpFile := filepath.Join(t.TempDir(), "config.yaml")
+			config := "runMethod: RUN_METHOD_DOCKER\noutputServer:\n  address: \"" + address + "\"\n"
+			require.NoError(t, os.WriteFile(tmpFile, []byte(config), 0o600))
+
+			cfg, err := NewConfigFromPath(tmpFile)
+			require.NoError(t, err)
+			require.Equal(t, address, cfg.OutputServer.Address)
+		})
+	}
+}
+
 func TestParseAddress(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -119,6 +138,14 @@ func TestParseAddress(t *testing.T) {
 			defaultPort:  "9090",
 			expectedHost: "example.com",
 			expectedPort: "8080",
+		},
+		{
+			name:         "url without port returns default port",
+			address:      "http://example.com",
+			defaultHost:  "127.0.0.1",
+			defaultPort:  "9090",
+			expectedHost: "example.com",
+			expectedPort: "9090",
 		},
 		{
 			name:         "invalid address returns defaults",
