@@ -94,9 +94,16 @@ func (e *FinalizedCheckpointEvent) Ignore(ctx context.Context) (bool, error) {
 		return true, err
 	}
 
-	// For finalized checkpoint, we need to convert epoch to slot
-	// Assuming 32 slots per epoch
-	epochSlot := uint64(e.data.Epoch) * 32
+	// For finalized checkpoint, we need to convert epoch to slot, using the
+	// network's slots per epoch (not always 32: 16 on Gnosis, 8 on minimal
+	// preset networks), which is the number of epoch 1's first slot.
+	var (
+		wallclock     = e.beacon.GetWallclock()
+		epochOne      = wallclock.Epochs().FromNumber(1)
+		epochOneSlot  = wallclock.Slots().FromTime(epochOne.TimeWindow().Start())
+		slotsPerEpoch = epochOneSlot.Number()
+		epochSlot     = uint64(e.data.Epoch) * slotsPerEpoch
+	)
 
 	// Check if event is from an unexpected network based on converted slot
 	if e.beacon.IsSlotFromUnexpectedNetwork(epochSlot) {

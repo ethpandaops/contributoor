@@ -80,7 +80,12 @@ func TestFinalizedCheckpointEvent_Ignore(t *testing.T) {
 		mockBeacon = mock.NewMockBeaconDataProvider(ctrl)
 		blockRoot  = phase0.Root{0x1}
 		cache      = ttlcache.New[string, time.Time]()
+		wallclock  = ethwallclock.NewEthereumBeaconChain(now, 12*time.Second, 32)
 	)
+
+	defer wallclock.Stop()
+
+	mockBeacon.EXPECT().GetWallclock().Return(wallclock).AnyTimes()
 
 	checkpoint := &eth2v1.FinalizedCheckpointEvent{
 		Block: blockRoot,
@@ -144,4 +149,38 @@ func TestFinalizedCheckpointEvent_Ignore(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, ignore)
 	})
+}
+
+func TestFinalizedCheckpointEvent_IgnoreUsesNetworkSlotsPerEpoch(t *testing.T) {
+	for _, slotsPerEpoch := range []uint64{8, 16, 32} {
+		t.Run(fmt.Sprintf("%d slots per epoch", slotsPerEpoch), func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+
+			var (
+				epoch      = uint64(123)
+				mockBeacon = mock.NewMockBeaconDataProvider(ctrl)
+				wallclock  = ethwallclock.NewEthereumBeaconChain(time.Now(), 5*time.Second, slotsPerEpoch)
+			)
+
+			defer wallclock.Stop()
+
+			mockBeacon.EXPECT().Synced(gomock.Any()).Return(nil)
+			mockBeacon.EXPECT().GetWallclock().Return(wallclock).AnyTimes()
+			mockBeacon.EXPECT().IsSlotFromUnexpectedNetwork(epoch * slotsPerEpoch).Return(false)
+
+			event := NewFinalizedCheckpointEvent(
+				logrus.New(),
+				mockBeacon,
+				ttlcache.New[string, time.Time](),
+				&xatu.Meta{Client: &xatu.ClientMeta{}},
+				&eth2v1.FinalizedCheckpointEvent{Epoch: phase0.Epoch(epoch), Block: phase0.Root{0x1}},
+				time.Now(),
+			)
+
+			ignore, err := event.Ignore(context.Background())
+			require.NoError(t, err)
+			require.False(t, ignore)
+		})
+	}
 }
