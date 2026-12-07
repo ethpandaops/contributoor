@@ -7,10 +7,10 @@ import (
 	"github.com/creasty/defaults"
 	"github.com/ethpandaops/contributoor/internal/events"
 	"github.com/ethpandaops/contributoor/pkg/config/v1"
-	"github.com/ethpandaops/xatu/pkg/output"
-	"github.com/ethpandaops/xatu/pkg/output/xatu"
-	"github.com/ethpandaops/xatu/pkg/processor"
-	pxatu "github.com/ethpandaops/xatu/pkg/proto/xatu"
+	"github.com/ethpandaops/xatu/v2/pkg/output"
+	"github.com/ethpandaops/xatu/v2/pkg/output/xatu"
+	"github.com/ethpandaops/xatu/v2/pkg/processor"
+	pxatu "github.com/ethpandaops/xatu/v2/pkg/proto/xatu"
 	"github.com/sirupsen/logrus"
 )
 

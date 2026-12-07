@@ -14,7 +14,7 @@ import (
 	reflect "reflect"
 	time "time"
 
-	xatu "github.com/ethpandaops/xatu/pkg/proto/xatu"
+	xatu "github.com/ethpandaops/xatu/v2/pkg/proto/xatu"
 	gomock "go.uber.org/mock/gomock"
 )
 

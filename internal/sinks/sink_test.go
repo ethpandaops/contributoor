@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/ethpandaops/xatu/pkg/proto/xatu"
+	"github.com/ethpandaops/xatu/v2/pkg/proto/xatu"
 )
 
 // mockEvent implements events.Event interface for testing.
