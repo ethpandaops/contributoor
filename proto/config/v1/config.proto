@@ -85,11 +85,10 @@ message AttestationSubnetCheck {
 
 // OutputServer represents configuration for the output server.
 message OutputServer {
-  // Address of the output server, eg: where the Xatu output server is running.
-  string address = 1 [
-    (buf.validate.field).string.uri = true,
-    (buf.validate.field).ignore = IGNORE_IF_UNPOPULATED
-  ];
+  // Address of the output server, eg: where the Xatu output server is running,
+  // as host:port (eg: xatu.primary.production.platform.ethpandaops.io:443).
+  // Not validated as a URI: host:port with an IP address host is not one.
+  string address = 1;
   // Optional credentials for authentication, this is a base64 encoded string in the format of "username:password".
   string credentials = 2;
   // TLS is whether to use TLS for the output server.
