@@ -42,6 +42,21 @@ func (m *MockBeaconDataProvider) EXPECT() *MockBeaconDataProviderMockRecorder {
 	return m.recorder
 }
 
+// AttestationSubnet mocks base method.
+func (m *MockBeaconDataProvider) AttestationSubnet(ctx context.Context, slot, committeeIndex uint64) (uint64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AttestationSubnet", ctx, slot, committeeIndex)
+	ret0, _ := ret[0].(uint64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// AttestationSubnet indicates an expected call of AttestationSubnet.
+func (mr *MockBeaconDataProviderMockRecorder) AttestationSubnet(ctx, slot, committeeIndex any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AttestationSubnet", reflect.TypeOf((*MockBeaconDataProvider)(nil).AttestationSubnet), ctx, slot, committeeIndex)
+}
+
 // GetEpoch mocks base method.
 func (m *MockBeaconDataProvider) GetEpoch(epoch uint64) ethwallclock.Epoch {
 	m.ctrl.T.Helper()

@@ -98,3 +98,22 @@ func (d *DuplicateCache) Start() {
 	go d.BeaconETHV1EventsPayloadAttestation.Start()
 	go d.BeaconETHV1EventsProposerPreferences.Start()
 }
+
+// Stop stops the expiry loops started by Start.
+func (d *DuplicateCache) Stop() {
+	d.BeaconETHV1EventsBlock.Stop()
+	d.BeaconETHV1EventsBlockGossip.Stop()
+	d.BeaconETHV1EventsChainReorg.Stop()
+	d.BeaconETHV1EventsFinalizedCheckpoint.Stop()
+	d.BeaconETHV1EventsHead.Stop()
+	d.BeaconETHV1EventsAttestationV2.Stop()
+	d.BeaconETHV1EventsDataColumnSidecar.Stop()
+	d.BeaconETHV1EventsFastConfirmation.Stop()
+	d.BeaconETHV1EventsHeadV2.Stop()
+	d.BeaconETHV1EventsExecutionPayload.Stop()
+	d.BeaconETHV1EventsExecutionPayloadGossip.Stop()
+	d.BeaconETHV1EventsExecutionPayloadAvailable.Stop()
+	d.BeaconETHV1EventsExecutionPayloadBid.Stop()
+	d.BeaconETHV1EventsPayloadAttestation.Stop()
+	d.BeaconETHV1EventsProposerPreferences.Stop()
+}

@@ -40,6 +40,11 @@ func TestXatuSink(t *testing.T) {
 			wantErr: false,
 		},
 		{
+			name:    "missing output server",
+			config:  &config.Config{},
+			wantErr: true,
+		},
+		{
 			name: "missing address",
 			config: &config.Config{
 				OutputServer: &config.OutputServer{},

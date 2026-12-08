@@ -1,6 +1,10 @@
 package events
 
-import "github.com/prometheus/client_golang/prometheus"
+import (
+	"errors"
+
+	"github.com/prometheus/client_golang/prometheus"
+)
 
 // Metrics is the metrics for the events package.
 type Metrics struct {
@@ -17,7 +21,21 @@ func NewMetrics(namespace string) *Metrics {
 		}, []string{"type", "network_id"}),
 	}
 
-	prometheus.MustRegister(m.decoratedEventTotal)
+	// A restarted beacon reuses its namespace, so keep counting on the collector
+	// that is already registered instead of panicking.
+	if err := prometheus.Register(m.decoratedEventTotal); err != nil {
+		var registered prometheus.AlreadyRegisteredError
+		if !errors.As(err, &registered) {
+			panic(err)
+		}
+
+		existing, ok := registered.ExistingCollector.(*prometheus.CounterVec)
+		if !ok {
+			panic(err)
+		}
+
+		m.decoratedEventTotal = existing
+	}
 
 	return m
 }

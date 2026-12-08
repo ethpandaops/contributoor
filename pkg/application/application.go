@@ -23,8 +23,10 @@ type Application struct {
 	config                 *config.Config
 	log                    logrus.FieldLogger
 	clockDrift             clockdrift.ClockDrift
+	ownedClockDrift        *clockdrift.Service // Set when Start created the clock drift service, so Stop shuts it down.
 	beaconFactory          *ethereum.BeaconFactory
 	beaconNodes            map[string]*BeaconNodeInstance
+	connectWG              sync.WaitGroup // Tracks beacon connections started by Start.
 	servers                *ServerManager
 	debug                  bool
 	ntpServer              string
@@ -32,7 +34,11 @@ type Application struct {
 }
 
 // BeaconNodeInstance holds all components related to a single beacon node connection.
+// A restart replaces Node and the components below it, so read them through the
+// accessor methods while the application runs.
 type BeaconNodeInstance struct {
+	mu sync.RWMutex // Guards the fields replaced by a restart.
+
 	Node         ethereum.BeaconNodeAPI
 	Cache        *events.DuplicateCache
 	Sinks        []sinks.ContributoorSink
@@ -131,6 +137,9 @@ func (a *Application) BeaconNodes() map[string]*BeaconNodeInstance {
 // Returns nil if the trace ID is not found.
 func (a *Application) Metrics(traceID string) *events.Metrics {
 	if instance, ok := a.beaconNodes[traceID]; ok {
+		instance.mu.RLock()
+		defer instance.mu.RUnlock()
+
 		return instance.Metrics
 	}
 
@@ -140,12 +149,36 @@ func (a *Application) Metrics(traceID string) *events.Metrics {
 // IsHealthy returns true if at least one beacon node is healthy and connected.
 func (a *Application) IsHealthy() bool {
 	for _, instance := range a.beaconNodes {
-		if node, ok := instance.Node.(*ethereum.BeaconWrapper); ok && node.IsHealthy() {
+		if node, ok := instance.node().(*ethereum.BeaconWrapper); ok && node.IsHealthy() {
 			return true
 		}
 	}
 
 	return false
+}
+
+// node returns the current beacon node.
+func (b *BeaconNodeInstance) node() ethereum.BeaconNodeAPI {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+
+	return b.Node
+}
+
+// topicManager returns the current topic manager.
+func (b *BeaconNodeInstance) topicManager() ethereum.TopicManager {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+
+	return b.TopicManager
+}
+
+// components returns the current node, sinks and cache together.
+func (b *BeaconNodeInstance) components() (ethereum.BeaconNodeAPI, []sinks.ContributoorSink, *events.DuplicateCache) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+
+	return b.Node, b.Sinks, b.Cache
 }
 
 // Logger returns the application logger.

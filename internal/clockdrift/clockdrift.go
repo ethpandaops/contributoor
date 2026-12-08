@@ -2,6 +2,7 @@ package clockdrift
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -36,14 +37,17 @@ type ClockDriftConfig struct {
 }
 
 // NewService creates a new clock drift service.
-func NewService(log logrus.FieldLogger, config *ClockDriftConfig) *Service {
-	s, _ := gocron.NewScheduler(gocron.WithLocation(time.Local))
+func NewService(log logrus.FieldLogger, config *ClockDriftConfig) (*Service, error) {
+	s, err := gocron.NewScheduler(gocron.WithLocation(time.Local))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create clock drift scheduler: %w", err)
+	}
 
 	return &Service{
 		config:    config,
 		log:       log.WithField("service", "clockdrift"),
 		scheduler: s,
-	}
+	}, nil
 }
 
 // Start starts the clock drift service.
@@ -98,14 +102,16 @@ func (s *Service) syncDrift() error {
 		return rspErr
 	}
 
+	drift := response.ClockOffset
+
 	s.mu.Lock()
-	s.clockDrift = response.ClockOffset
+	s.clockDrift = drift
 	s.mu.Unlock()
 
-	s.log.WithField("drift", s.clockDrift).Debug("Updated clock drift")
+	s.log.WithField("drift", drift).Debug("Updated clock drift")
 
-	if s.clockDrift > 2*time.Second || s.clockDrift < -2*time.Second {
-		s.log.WithField("drift", s.clockDrift).Warn("Large clock drift detected")
+	if drift > 2*time.Second || drift < -2*time.Second {
+		s.log.WithField("drift", drift).Warn("Large clock drift detected")
 	}
 
 	return nil

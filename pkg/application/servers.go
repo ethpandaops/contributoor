@@ -2,11 +2,10 @@ package application
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"net/http"
-
-	// We are safe to expose this import as we are using a custom
-	// handler only enabled if the pprof flag is on.
-	_ "net/http/pprof" // #nosec G108
+	"net/http/pprof"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -23,19 +22,12 @@ func (a *Application) startMetricsServer() error {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
 
-	a.servers.metricsServer = &http.Server{
-		Addr:              a.config.MetricsAddress,
-		Handler:           mux,
-		ReadHeaderTimeout: 15 * time.Second,
+	server, err := a.startServer("metrics", a.config.MetricsAddress, mux)
+	if err != nil {
+		return err
 	}
 
-	go func() {
-		a.log.WithField("address", a.config.MetricsAddress).Info("Starting metrics server")
-
-		if err := a.servers.metricsServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			a.log.WithError(err).Error("Failed to start metrics server")
-		}
-	}()
+	a.servers.metricsServer = server
 
 	return nil
 }
@@ -48,20 +40,19 @@ func (a *Application) startPProfServer() error {
 		return nil
 	}
 
-	// pprof handlers are registered by importing net/http/pprof
-	a.servers.pprofServer = &http.Server{
-		Addr:              a.config.PprofAddress,
-		Handler:           http.DefaultServeMux,
-		ReadHeaderTimeout: 15 * time.Second,
+	mux := http.NewServeMux()
+	mux.HandleFunc("/debug/pprof/", pprof.Index)
+	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+
+	server, err := a.startServer("pprof", a.config.PprofAddress, mux)
+	if err != nil {
+		return err
 	}
 
-	go func() {
-		a.log.WithField("address", a.config.PprofAddress).Info("Starting pprof server")
-
-		if err := a.servers.pprofServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			a.log.WithError(err).Error("Failed to start pprof server")
-		}
-	}()
+	a.servers.pprofServer = server
 
 	return nil
 }
@@ -77,21 +68,42 @@ func (a *Application) startHealthCheckServer() error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", a.handleHealthCheck)
 
-	a.servers.healthCheckServer = &http.Server{
-		Addr:              a.config.HealthCheckAddress,
-		Handler:           mux,
-		ReadHeaderTimeout: 15 * time.Second,
+	server, err := a.startServer("health check", a.config.HealthCheckAddress, mux)
+	if err != nil {
+		return err
 	}
 
-	go func() {
-		a.log.WithField("address", a.config.HealthCheckAddress).Info("Starting health check server")
+	a.servers.healthCheckServer = server
 
-		if err := a.servers.healthCheckServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			a.log.WithError(err).Error("Failed to start health check server")
+	return nil
+}
+
+// startServer binds the address before returning, so a port that is already
+// in use fails Start instead of only being logged, then serves in the background.
+func (a *Application) startServer(name, address string, handler http.Handler) (*http.Server, error) {
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return nil, fmt.Errorf("failed to listen on %s for %s server: %w", address, name, err)
+	}
+
+	// No write timeout: pprof profiles stream for 30 seconds by default.
+	server := &http.Server{
+		Addr:              address,
+		Handler:           handler,
+		ReadHeaderTimeout: 15 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	a.log.WithField("address", address).Infof("Starting %s server", name)
+
+	go func() {
+		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
+			a.log.WithError(err).Errorf("%s server stopped", name)
 		}
 	}()
 
-	return nil
+	return server, nil
 }
 
 // stopServers gracefully shuts down all HTTP servers.

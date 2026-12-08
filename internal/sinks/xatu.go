@@ -2,6 +2,7 @@ package sinks
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/creasty/defaults"
@@ -26,6 +27,10 @@ func NewXatuSink(log logrus.FieldLogger, config *config.Config, networkName stri
 	conf := &xatu.Config{}
 	if err := defaults.Set(conf); err != nil {
 		return nil, err
+	}
+
+	if config.OutputServer == nil {
+		return nil, errors.New("output server is not configured")
 	}
 
 	conf.TLS = config.OutputServer.Tls
@@ -64,7 +69,8 @@ func (s *xatuSink) Start(ctx context.Context) error {
 func (s *xatuSink) Stop(ctx context.Context) error {
 	s.log.Info("Stopping xatu sink")
 
-	return nil
+	// Shutting down the processor flushes queued events and stops its workers.
+	return s.sink.Stop(ctx)
 }
 
 // HandleEvent processes an event and forwards it to the xatu sink.

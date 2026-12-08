@@ -150,8 +150,14 @@ func (e *SingleAttestationEvent) Ignore(ctx context.Context) (bool, error) {
 		return true, nil
 	}
 
-	// Filter by subnet ID - committee index modulo 64 gives us the subnet ID
-	subnetID := uint64(e.data.CommitteeIndex) % 64
+	// The subnet depends on the committees per slot, so the committee index alone
+	// only identifies it on networks with 64 committees per slot.
+	subnetID, err := e.beacon.AttestationSubnet(ctx, uint64(attestData.Slot), uint64(e.data.CommitteeIndex))
+	if err != nil {
+		e.log.WithError(err).Debug("Ignoring attestation with unknown subnet")
+
+		return true, nil
+	}
 
 	// Record that we've seen this subnet
 	e.beacon.RecordSeenSubnet(subnetID, uint64(attestData.Slot))

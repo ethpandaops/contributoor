@@ -215,10 +215,13 @@ func (a *Application) createTopicManager(ctx context.Context, log logrus.FieldLo
 	// Check for attestation subnet participation if enabled
 	if config.AttestationSubnetConfig.Enabled {
 		identity := ethereum.NewNodeIdentity(log, config.BeaconNodeAddress, config.BeaconNodeHeaders)
+		// Without known subnets single_attestation stays unsubscribed. The subnet
+		// refresh resubscribes once it learns them.
 		if err := identity.Start(ctx); err != nil {
 			log.WithError(err).Warn("Failed to fetch node identity")
+		} else if activeSubnets := identity.GetAttnets(); activeSubnets == nil {
+			log.Warn("Node identity has unreadable attestation subnets")
 		} else {
-			activeSubnets := identity.GetAttnets()
 			topicManager.RegisterCondition(
 				ethereum.TopicSingleAttestation,
 				ethereum.CreateAttestationSubnetCondition(len(activeSubnets), config.AttestationSubnetConfig.MaxSubnets),
@@ -248,106 +251,111 @@ func (a *Application) initSummary(log logrus.FieldLogger, traceID string) (*even
 }
 
 // RestartWithoutSingleAttestation restarts the beacon node without the single_attestation topic.
-// This method ensures proper cleanup of the old beacon instance before creating a new one.
-// Resources that are cleaned up:
-// - Summary goroutine (cancelled via summaryCancel).
-// - Monitoring goroutines (signaled via stopMonitor channel).
-// - Beacon node connection (stopped via Node.Stop()).
-// - Old Metrics and Summary instances (replaced with new ones).
-// Resources that are reused:
-// - Cache (shared across restarts).
-// - Sinks (shared across restarts).
-// - Log instance.
+// It is used when the node reports attestations from subnets it does not advertise.
+// Restarts within the topic manager's cooldown period are skipped.
 func (b *BeaconNodeInstance) RestartWithoutSingleAttestation(ctx context.Context) error {
+	_, err := b.restartWithoutSingleAttestation(ctx)
+
+	return err
+}
+
+func (b *BeaconNodeInstance) restartWithoutSingleAttestation(ctx context.Context) (bool, error) {
 	b.reconnectMutex.Lock()
 	defer b.reconnectMutex.Unlock()
 
 	// Check cooldown period from TopicManager configuration
 	cooldownPeriod := 5 * time.Minute // default fallback
-	if b.TopicManager != nil {
-		cooldownPeriod = b.TopicManager.GetCooldownPeriod()
+	if tm := b.topicManager(); tm != nil {
+		cooldownPeriod = tm.GetCooldownPeriod()
 	}
 
 	if time.Since(b.lastReconnect) < cooldownPeriod {
 		b.log.Debug("Skipping reconnection due to cooldown period")
 
-		return nil
+		return false, nil
 	}
 
-	b.log.Warn("Restarting beacon")
+	// Use a modified traceID so the restarted node is distinguishable.
+	newTraceID := fmt.Sprintf("%s-nosub", b.traceID)
 
-	// Cancel the summary goroutine if it's running
+	restarted, err := b.restartLocked(ctx, newTraceID, []string{ethereum.TopicSingleAttestation})
+	if restarted {
+		b.lastReconnect = time.Now()
+	}
+
+	return restarted, err
+}
+
+// resubscribe restarts the beacon node so its topics are chosen again from the
+// node's current attestation subnets.
+func (b *BeaconNodeInstance) resubscribe(ctx context.Context) (bool, error) {
+	b.reconnectMutex.Lock()
+	defer b.reconnectMutex.Unlock()
+
+	return b.restartLocked(ctx, b.traceID, nil)
+}
+
+// restartLocked replaces the beacon node with a new one subscribed to the
+// topics left after excludedTopics. It must be called with reconnectMutex held.
+//
+// The replacement is built before the current node is touched, so when that
+// fails the current node keeps running and restarted is false. Once the old
+// node is stopped, the instance always points at the replacement, even when
+// starting it fails, so the instance never holds a nil node. When restarted is
+// true, a new monitoring goroutine has been started for the replacement.
+func (b *BeaconNodeInstance) restartLocked(
+	ctx context.Context,
+	traceID string,
+	excludedTopics []string,
+) (restarted bool, err error) {
+	log := b.log.WithField("trace_id", traceID)
+
+	newInstance, err := b.app.createBeaconInstance(ctx, log, b.Address, traceID, excludedTopics)
+	if err != nil {
+		return false, fmt.Errorf("failed to create new beacon instance: %w", err)
+	}
+
+	log.Warn("Restarting beacon")
+
+	// Stop the summary and monitoring goroutines of the old node.
 	if b.summaryCancel != nil {
 		b.summaryCancel()
-		b.log.Debug("Cancelled old summary goroutine")
 	}
 
-	// Signal monitoring goroutines to stop
 	close(b.stopMonitor)
 
-	// Stop the current beacon node (this will also stop all sinks via BeaconWrapper.Stop())
-	if err := b.Node.Stop(ctx); err != nil {
-		b.log.WithError(err).Error("Failed to stop beacon node")
+	// Stopping the old node also stops its sinks, which flushes queued events.
+	oldNode, _, oldCache := b.components()
+	if err := oldNode.Stop(ctx); err != nil {
+		log.WithError(err).Error("Failed to stop beacon node")
 	}
 
-	// Important: Set old node to nil to help GC and prevent accidental reuse
-	oldNode := b.Node
-	oldMetrics := b.Metrics
-	oldSummary := b.Summary
-	b.Node = nil
-	b.Metrics = nil
-	b.Summary = nil
+	oldCache.Stop()
+	newInstance.Cache.Start()
 
-	// Create a new beacon node without single_attestation.
-	// Use a modified traceID to avoid metrics collision.
-	newTraceID := fmt.Sprintf("%s-nosub", b.traceID)
-	b.log = b.log.WithField("trace_id", newTraceID)
-
-	// Exclude single_attestation topic when creating new beacon.
-	excludedTopics := []string{ethereum.TopicSingleAttestation}
-
-	// Create new beacon instance with excluded topics.
-	newInstance, err := b.app.createBeaconInstance(ctx, b.log, b.Address, newTraceID, excludedTopics)
-	if err != nil {
-		b.log.WithError(err).Error("Failed to create new beacon instance")
-
-		return fmt.Errorf("failed to create new beacon instance: %w", err)
-	}
-
-	// Start the new beacon node.
-	if err := newInstance.Node.Start(ctx); err != nil {
-		b.log.WithError(err).Error("Failed to start new beacon node")
-
-		return fmt.Errorf("failed to start new beacon node: %w", err)
-	}
-
-	// Replace the node reference and update components.
+	b.mu.Lock()
 	b.Node = newInstance.Node
 	b.Metrics = newInstance.Metrics
 	b.Summary = newInstance.Summary
 	b.TopicManager = newInstance.TopicManager
 	b.Sinks = newInstance.Sinks
 	b.Cache = newInstance.Cache
-	b.traceID = newTraceID
-	b.lastReconnect = time.Now()
+	b.mu.Unlock()
 
-	// Create new stopMonitor channel for the new instance.
+	b.log = log
+	b.traceID = traceID
 	b.stopMonitor = make(chan struct{})
-	b.summaryCancel = nil // Will be set when summary starts.
+	b.summaryCancel = nil // Set when the summary starts.
 
-	// Clean up old components that are no longer needed.
-	// The old Node, Metrics, and Summary have been replaced.
-	// The old Sinks have been stopped and replaced with new ones.
-	_ = oldNode
-	_ = oldMetrics
-	_ = oldSummary
-
-	// Restart monitoring goroutine for the new instance.
 	go b.app.monitorBeaconInstance(ctx, b)
 
-	b.log.Info("Restarted beacon node successfully")
+	if err := newInstance.Node.Start(ctx); err != nil {
+		return true, fmt.Errorf("failed to start new beacon node: %w", err)
+	}
 
-	return nil
+	log.Info("Restarted beacon node successfully")
+
+	return true, nil
 }
 
 // generateBeaconTraceIDs generates unique trace IDs for beacon nodes based on their addresses.
