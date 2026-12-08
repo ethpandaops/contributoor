@@ -158,7 +158,7 @@ func TestNodeIdentity_GetAttnets(t *testing.T) {
 		{
 			name:            "no subnets",
 			attnetsHex:      "0x0000000000000000",
-			expectedSubnets: nil,
+			expectedSubnets: []int{}, // Empty, not nil: nil means the subnets are unknown.
 		},
 		{
 			name:            "typical real-world example (2 subnets - 35, 36)",

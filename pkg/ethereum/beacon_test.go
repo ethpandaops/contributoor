@@ -1,10 +1,16 @@
 package ethereum
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestIsSlotDifferenceTooLarge(t *testing.T) {
@@ -148,6 +154,114 @@ func TestCalculateSubnetID(t *testing.T) {
 		t.Run("", func(t *testing.T) {
 			subnetID := tt.committeeIndex % 64
 			assert.Equal(t, tt.expectedSubnet, subnetID)
+		})
+	}
+}
+
+func TestBeaconWrapper_IsHealthyFollowsHealthChecks(t *testing.T) {
+	w := &BeaconWrapper{}
+	assert.False(t, w.IsHealthy())
+
+	w.isHealthy.Store(true)
+	assert.True(t, w.IsHealthy())
+
+	// A failed health check after the node was healthy must be reported.
+	w.isHealthy.Store(false)
+	assert.False(t, w.IsHealthy())
+}
+
+func TestComputeSubnetForAttestation(t *testing.T) {
+	// Expected values follow compute_subnet_for_attestation:
+	// (committees_per_slot * (slot % SLOTS_PER_EPOCH) + committee_index) % 64.
+	tests := []struct {
+		name              string
+		committeesPerSlot uint64
+		slot              uint64
+		committeeIndex    uint64
+		expected          uint64
+	}{
+		{name: "one committee per slot uses the slot", committeesPerSlot: 1, slot: 33, committeeIndex: 0, expected: 1},
+		{name: "one committee per slot, last slot of epoch", committeesPerSlot: 1, slot: 63, committeeIndex: 0, expected: 31},
+		{name: "four committees per slot", committeesPerSlot: 4, slot: 10, committeeIndex: 3, expected: 43},
+		{name: "wraps past 64 subnets", committeesPerSlot: 3, slot: 31, committeeIndex: 2, expected: 31},
+		{name: "64 committees per slot maps index to subnet", committeesPerSlot: 64, slot: 7, committeeIndex: 5, expected: 5},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, ComputeSubnetForAttestation(tt.committeesPerSlot, 32, tt.slot, tt.committeeIndex))
+		})
+	}
+}
+
+func TestFetchCommitteesPerSlot(t *testing.T) {
+	committees := func(n int) string {
+		items := make([]string, n)
+		for i := range items {
+			items[i] = fmt.Sprintf(`{"index":"%d","slot":"100","validators":["1"]}`, i)
+		}
+
+		return `{"data":[` + strings.Join(items, ",") + `]}`
+	}
+
+	tests := []struct {
+		name      string
+		lastIndex func(w http.ResponseWriter)
+		slot      int
+		expected  uint64
+		wantErr   bool
+	}{
+		{
+			name:      "last committee exists",
+			lastIndex: func(w http.ResponseWriter) { fmt.Fprint(w, committees(1)) },
+			expected:  64,
+		},
+		{
+			name:      "last committee missing counts the slot",
+			lastIndex: func(w http.ResponseWriter) { fmt.Fprint(w, committees(0)) },
+			slot:      3,
+			expected:  3,
+		},
+		{
+			name:      "client rejects the index",
+			lastIndex: func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadRequest) },
+			slot:      1,
+			expected:  1,
+		},
+		{
+			name:      "empty slot is an error",
+			lastIndex: func(w http.ResponseWriter) { fmt.Fprint(w, committees(0)) },
+			wantErr:   true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/eth/v1/beacon/states/head/committees", r.URL.Path)
+				assert.Equal(t, "3", r.URL.Query().Get("epoch"))
+				assert.Equal(t, "100", r.URL.Query().Get("slot"))
+				assert.Equal(t, "secret", r.Header.Get("Authorization"))
+
+				if r.URL.Query().Get("index") == "63" {
+					tt.lastIndex(w)
+
+					return
+				}
+
+				fmt.Fprint(w, committees(tt.slot))
+			}))
+			defer server.Close()
+
+			count, err := fetchCommitteesPerSlot(context.Background(), server.URL, map[string]string{"Authorization": "secret"}, 3, 100)
+			if tt.wantErr {
+				assert.Error(t, err)
+
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, count)
 		})
 	}
 }

@@ -55,7 +55,8 @@ func (s *stdoutSink) Start(ctx context.Context) error {
 func (s *stdoutSink) Stop(ctx context.Context) error {
 	s.log.Info("Stopping stdout sink")
 
-	return nil
+	// Shutting down the processor flushes queued events and stops its workers.
+	return s.sink.Stop(ctx)
 }
 
 // HandleEvent processes an event and logs it to stdout.

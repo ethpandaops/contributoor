@@ -14,16 +14,20 @@ func (a *Application) initClockDrift(ctx context.Context) error {
 		return nil
 	}
 
-	clockDriftService := clockdrift.NewService(a.log, &clockdrift.ClockDriftConfig{
+	clockDriftService, err := clockdrift.NewService(a.log, &clockdrift.ClockDriftConfig{
 		NTPServer:    a.ntpServer,
 		SyncInterval: a.clockDriftSyncInterval,
 	})
+	if err != nil {
+		return err
+	}
 
 	if err := clockDriftService.Start(ctx); err != nil {
 		return err
 	}
 
 	a.clockDrift = clockDriftService
+	a.ownedClockDrift = clockDriftService
 	a.log.Info("Clock drift service initialized")
 
 	return nil

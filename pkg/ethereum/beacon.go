@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/xatu/v2/pkg/proto/xatu"
 	"github.com/sirupsen/logrus"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
 //go:generate mockgen -package mock -destination mock/beacon_node.mock.go github.com/ethpandaops/contributoor/pkg/ethereum BeaconNodeAPI
@@ -52,8 +54,21 @@ type BeaconWrapper struct {
 	config       *Config
 	summary      *events.Summary
 	metrics      *events.Metrics
-	isHealthy    atomic.Bool // Track connection state for transition logging
+	isHealthy    atomic.Bool // Tracks the live connection state from health checks.
 	topicManager TopicManager
+
+	// Committees per slot for the most recent epoch, used to map attestations to subnets.
+	committeesMu      sync.Mutex
+	committeesEpoch   uint64
+	committeesCount   uint64
+	committeesRetryAt time.Time
+}
+
+// IsHealthy reports whether the beacon node passed its most recent health check.
+// It shadows the upstream IsHealthy, which only records the first time the node
+// became healthy and never turns false while the node runs.
+func (w *BeaconWrapper) IsHealthy() bool {
+	return w.isHealthy.Load()
 }
 
 // Start to handle sink lifecycle.
@@ -77,7 +92,7 @@ func (w *BeaconWrapper) Start(ctx context.Context) error {
 		fetcher := func() []int {
 			identity := NewNodeIdentity(w.log, w.config.BeaconNodeAddress, w.config.BeaconNodeHeaders)
 			if err := identity.Start(ctx); err != nil {
-				w.log.WithError(err).Debug("Failed to fetch node identity during refresh")
+				w.log.WithError(err).Warn("Failed to fetch node identity during refresh, keeping previous subnets")
 
 				return nil
 			}
@@ -149,13 +164,14 @@ func (w *BeaconWrapper) setupEventSubscriptions(ctx context.Context) error {
 				if err := identity.Start(ctx); err != nil {
 					w.log.WithError(err).Warn("Failed to fetch node identity on reconnection")
 				} else {
-					newSubnets := identity.GetAttnets()
-
 					// Update the topic manager with the current subnets
 					// If these differ from what the beacon was previously advertising,
 					// the mismatch detection will catch it when we receive attestations
-					// from the old subnets that are no longer advertised
-					w.topicManager.SetAdvertisedSubnets(newSubnets)
+					// from the old subnets that are no longer advertised.
+					// Nil means the attnets could not be parsed, so keep the previous subnets.
+					if newSubnets := identity.GetAttnets(); newSubnets != nil {
+						w.topicManager.SetAdvertisedSubnets(newSubnets)
+					}
 				}
 			}
 		}
@@ -425,7 +441,8 @@ func (w *BeaconWrapper) createEventMeta(ctx context.Context) (*xatu.Meta, error)
 			Implementation: contributoor.Implementation,
 			ModuleName:     contributoor.Module,
 			Os:             runtime.GOOS,
-			ClockDrift:     uint64(w.clockDrift.GetDrift().Milliseconds()), //nolint:gosec // ok.
+			ClockDrift:     uint64(w.clockDrift.GetDrift().Milliseconds()), //nolint:gosec // legacy unsigned field, xatu wraps negatives the same way.
+			ClockDriftMs:   wrapperspb.Int64(w.clockDrift.GetDrift().Milliseconds()),
 			Ethereum: &xatu.ClientMeta_Ethereum{
 				Network: &xatu.ClientMeta_Ethereum_Network{
 					Name: string(network.Name),
@@ -536,6 +553,16 @@ func (w *BeaconWrapper) NeedsReconnection() <-chan struct{} {
 	}
 
 	return w.topicManager.NeedsReconnection()
+}
+
+// NeedsResubscribe returns a channel that signals when the event subscription
+// must be rebuilt because the single_attestation topic should be added or removed.
+func (w *BeaconWrapper) NeedsResubscribe() <-chan struct{} {
+	if w.topicManager == nil {
+		return nil
+	}
+
+	return w.topicManager.NeedsResubscribe()
 }
 
 // GetTopicManager returns the topic manager for this beacon wrapper.

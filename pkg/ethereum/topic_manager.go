@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"math/big"
+	"slices"
 	"sync"
 	"time"
 
@@ -13,7 +14,10 @@ import (
 
 //go:generate mockgen -package mock -destination mock/topic_manager.mock.go github.com/ethpandaops/contributoor/pkg/ethereum TopicManager
 
-const logFieldSelectedSubnet = "selected_subnet"
+const (
+	logFieldSelectedSubnet    = "selected_subnet"
+	logFieldAdvertisedSubnets = "advertised_subnets"
+)
 
 // TopicCondition is a function that determines if a topic should be subscribed to.
 type TopicCondition func(ctx context.Context) (bool, error)
@@ -29,6 +33,7 @@ type TopicManager interface {
 	RecordAttestation(subnetID uint64, slot phase0.Slot)
 	IsActiveSubnet(subnetID uint64) bool
 	NeedsReconnection() <-chan struct{}
+	NeedsResubscribe() <-chan struct{}
 	ResetAfterReconnection()
 	GetCooldownPeriod() time.Duration
 	StartSubnetRefresh(ctx context.Context, refreshInterval time.Duration, nodeIdentityFetcher func() []int)
@@ -88,6 +93,13 @@ type topicManager struct {
 	reconnectChan chan struct{}
 	reconnectOnce sync.Once
 
+	// Resubscribe signaling. The event stream topics are fixed when the beacon is
+	// created, so a change in advertised subnets that flips whether single_attestation
+	// should be subscribed needs a new subscription.
+	attestationSubscribed bool
+	resubscribeChan       chan struct{}
+	resubscribeOnce       sync.Once
+
 	// Subnet refresh.
 	refreshCancel context.CancelFunc
 }
@@ -119,6 +131,7 @@ func NewTopicManager(log logrus.FieldLogger, config *TopicConfig) TopicManager {
 		attestationMaxSubnets: cfg.AttestationMaxSubnets,
 		mismatchEnabled:       cfg.AttestationEnabled, // Mismatch detection is enabled when attestation is enabled
 		reconnectChan:         make(chan struct{}),
+		resubscribeChan:       make(chan struct{}),
 	}
 }
 
@@ -174,6 +187,10 @@ func (tm *topicManager) GetEnabledTopics(ctx context.Context) []string {
 	}
 
 	tm.log.WithField("topics", enabled).Info("Enabled subscription topics")
+
+	tm.mu.Lock()
+	tm.attestationSubscribed = slices.Contains(enabled, TopicSingleAttestation)
+	tm.mu.Unlock()
 
 	return enabled
 }
@@ -265,12 +282,12 @@ func (tm *topicManager) RecordAttestation(subnetID uint64, slot phase0.Slot) {
 	if tm.checkForMismatch() {
 		tm.mismatchCount++
 		tm.log.WithFields(logrus.Fields{
-			"mismatch_count":       tm.mismatchCount,
-			"threshold":            tm.mismatchThreshold,
-			"advertised_subnets":   tm.advertisedSubnets,
-			logFieldSelectedSubnet: tm.selectedSubnet,
-			"seen_subnets":         tm.getSeenSubnetsList(),
-			"slot":                 slot,
+			"mismatch_count":          tm.mismatchCount,
+			"threshold":               tm.mismatchThreshold,
+			logFieldAdvertisedSubnets: tm.advertisedSubnets,
+			logFieldSelectedSubnet:    tm.selectedSubnet,
+			"seen_subnets":            tm.getSeenSubnetsList(),
+			"slot":                    slot,
 		}).Warn("Subnet mismatch detected")
 
 		if tm.mismatchCount >= tm.mismatchThreshold {
@@ -294,7 +311,16 @@ func (tm *topicManager) IsActiveSubnet(subnetID uint64) bool {
 
 // NeedsReconnection returns a channel that signals when reconnection is needed.
 func (tm *topicManager) NeedsReconnection() <-chan struct{} {
+	tm.mu.RLock()
+	defer tm.mu.RUnlock()
+
 	return tm.reconnectChan
+}
+
+// NeedsResubscribe returns a channel that is closed when the advertised subnets
+// changed enough that the single_attestation subscription should be added or removed.
+func (tm *topicManager) NeedsResubscribe() <-chan struct{} {
+	return tm.resubscribeChan
 }
 
 // ResetAfterReconnection resets the reconnection state.
@@ -361,7 +387,7 @@ func (tm *topicManager) checkForMismatch() bool {
 			"non_advertised_count":        nonAdvertisedCount,
 			"advertised_but_not_selected": advertisedButNotSelected,
 			"high_water_mark":             tm.highWaterMark,
-			"advertised_subnets":          tm.advertisedSubnets,
+			logFieldAdvertisedSubnets:     tm.advertisedSubnets,
 			logFieldSelectedSubnet:        tm.selectedSubnet,
 		}).Warn("Approaching subnet high water mark threshold")
 	}
@@ -464,11 +490,37 @@ func (tm *topicManager) StartSubnetRefresh(ctx context.Context, refreshInterval 
 						}
 					}
 
+					tm.checkAttestationSubscription()
+
 					tm.mu.Unlock()
 				}
 			}
 		}
 	}()
+}
+
+// checkAttestationSubscription signals a resubscribe when the current advertised
+// subnets no longer agree with whether single_attestation is subscribed (must be
+// called with lock held). It uses the same rule as CreateAttestationSubnetCondition.
+func (tm *topicManager) checkAttestationSubscription() {
+	if tm.excludedTopics[TopicSingleAttestation] || tm.advertisedSubnets == nil {
+		return
+	}
+
+	wantSubscribed := len(tm.advertisedSubnets) <= tm.attestationMaxSubnets
+	if wantSubscribed == tm.attestationSubscribed {
+		return
+	}
+
+	tm.resubscribeOnce.Do(func() {
+		tm.log.WithFields(logrus.Fields{
+			logFieldAdvertisedSubnets: tm.advertisedSubnets,
+			"max_subnets":             tm.attestationMaxSubnets,
+			"subscribe":               wantSubscribed,
+		}).Info("Advertised subnets changed attestation eligibility, resubscribing")
+
+		close(tm.resubscribeChan)
+	})
 }
 
 // StopSubnetRefresh stops the periodic refresh of advertised subnets.

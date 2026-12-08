@@ -17,7 +17,8 @@ func TestNewService(t *testing.T) {
 		SyncInterval: 5 * time.Minute,
 	}
 
-	service := NewService(log, config)
+	service, err := NewService(log, config)
+	require.NoError(t, err)
 	assert.NotNil(t, service)
 	assert.Equal(t, config, service.config)
 	assert.NotNil(t, service.scheduler)
@@ -30,11 +31,13 @@ func TestService_StartStop(t *testing.T) {
 		SyncInterval: 5 * time.Minute,
 	}
 
-	service := NewService(log, config)
+	service, err := NewService(log, config)
+	require.NoError(t, err)
+
 	ctx := context.Background()
 
 	// Test Start.
-	err := service.Start(ctx)
+	err = service.Start(ctx)
 	require.NoError(t, err)
 	assert.Greater(t, len(service.scheduler.Jobs()), 0)
 
@@ -51,7 +54,8 @@ func TestService_GetDrift(t *testing.T) {
 		SyncInterval: 5 * time.Minute,
 	}
 
-	service := NewService(log, config)
+	service, err := NewService(log, config)
+	require.NoError(t, err)
 
 	// Initial drift should be zero
 	assert.Equal(t, time.Duration(0), service.GetDrift())
@@ -72,7 +76,8 @@ func TestService_Now(t *testing.T) {
 		SyncInterval: 5 * time.Minute,
 	}
 
-	service := NewService(log, config)
+	service, err := NewService(log, config)
+	require.NoError(t, err)
 
 	// Set a known drift.
 	service.mu.Lock()
@@ -97,10 +102,11 @@ func TestService_SyncDrift(t *testing.T) {
 		SyncInterval: 5 * time.Minute,
 	}
 
-	service := NewService(log, config)
+	service, err := NewService(log, config)
+	require.NoError(t, err)
 
 	// Test actual NTP sync.
-	err := service.syncDrift()
+	err = service.syncDrift()
 	require.NoError(t, err)
 
 	// Verify that we got some drift value.
@@ -115,7 +121,8 @@ func TestService_SyncDriftWithLargeDrift(t *testing.T) {
 		SyncInterval: 5 * time.Minute,
 	}
 
-	service := NewService(log, config)
+	service, err := NewService(log, config)
+	require.NoError(t, err)
 
 	// Set a large drift manually to test warning.
 	service.mu.Lock()

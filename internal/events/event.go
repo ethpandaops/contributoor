@@ -29,6 +29,9 @@ type BeaconDataProvider interface {
 	// IsSlotFromUnexpectedNetwork checks if a slot appears to be from an unexpected network
 	// by comparing it with the current wallclock slot.
 	IsSlotFromUnexpectedNetwork(eventSlot uint64) bool
+	// AttestationSubnet returns the gossip subnet an attestation for the given slot
+	// and committee index was published on.
+	AttestationSubnet(ctx context.Context, slot, committeeIndex uint64) (uint64, error)
 	// IsActiveSubnet checks if the given subnet ID is in the node's active subnets.
 	IsActiveSubnet(subnetID uint64) bool
 	// RecordSeenSubnet records that we've seen an attestation from a specific subnet.

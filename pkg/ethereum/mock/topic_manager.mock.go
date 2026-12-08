@@ -125,6 +125,20 @@ func (mr *MockTopicManagerMockRecorder) NeedsReconnection() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NeedsReconnection", reflect.TypeOf((*MockTopicManager)(nil).NeedsReconnection))
 }
 
+// NeedsResubscribe mocks base method.
+func (m *MockTopicManager) NeedsResubscribe() <-chan struct{} {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "NeedsResubscribe")
+	ret0, _ := ret[0].(<-chan struct{})
+	return ret0
+}
+
+// NeedsResubscribe indicates an expected call of NeedsResubscribe.
+func (mr *MockTopicManagerMockRecorder) NeedsResubscribe() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "NeedsResubscribe", reflect.TypeOf((*MockTopicManager)(nil).NeedsResubscribe))
+}
+
 // RecordAttestation mocks base method.
 func (m *MockTopicManager) RecordAttestation(subnetID uint64, slot phase0.Slot) {
 	m.ctrl.T.Helper()

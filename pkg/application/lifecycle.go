@@ -86,13 +86,29 @@ func (a *Application) Stop(ctx context.Context) error {
 		defer cancel()
 	}
 
+	// Let beacon connections still starting return before their nodes are stopped.
+	connecting := make(chan struct{})
+
+	go func() {
+		a.connectWG.Wait()
+		close(connecting)
+	}()
+
+	select {
+	case <-connecting:
+	case <-ctx.Done():
+		a.log.Warn("Timed out waiting for beacon connections to finish")
+	}
+
 	// Stop beacon nodes and sinks
 	for traceID, instance := range a.beaconNodes {
-		if err := instance.Node.Stop(ctx); err != nil {
+		node, instanceSinks, _ := instance.components()
+
+		if err := node.Stop(ctx); err != nil {
 			a.log.WithError(err).WithField("trace_id", traceID).Error("Failed to stop beacon")
 		}
 
-		for _, sink := range instance.Sinks {
+		for _, sink := range instanceSinks {
 			if err := sink.Stop(ctx); err != nil {
 				a.log.WithError(err).WithFields(logrus.Fields{
 					"trace_id": traceID,
@@ -105,6 +121,12 @@ func (a *Application) Stop(ctx context.Context) error {
 	// Stop HTTP servers
 	a.stopServers(ctx)
 
+	if a.ownedClockDrift != nil {
+		if err := a.ownedClockDrift.Stop(ctx); err != nil {
+			a.log.WithError(err).Error("Failed to stop clock drift service")
+		}
+	}
+
 	a.log.Info("Application stopped")
 
 	return nil
@@ -114,9 +136,10 @@ func (a *Application) Stop(ctx context.Context) error {
 // It consolidates monitoring logic into a single goroutine per beacon instance.
 func (a *Application) monitorBeaconInstance(ctx context.Context, instance *BeaconNodeInstance) {
 	// Set up reconnection monitoring if the node supports it
-	var reconnectChan <-chan struct{}
-	if wrapper, ok := instance.Node.(*ethereum.BeaconWrapper); ok {
+	var reconnectChan, resubscribeChan <-chan struct{}
+	if wrapper, ok := instance.node().(*ethereum.BeaconWrapper); ok {
 		reconnectChan = wrapper.NeedsReconnection()
+		resubscribeChan = wrapper.NeedsResubscribe()
 	}
 
 	// Create ticker for health checks
@@ -134,7 +157,7 @@ func (a *Application) monitorBeaconInstance(ctx context.Context, instance *Beaco
 		case <-ticker.C:
 			// Check if we need to start the summary (only if not already started)
 			if !summaryStarted {
-				if node, ok := instance.Node.(*ethereum.BeaconWrapper); ok && node.IsHealthy() {
+				if node, ok := instance.node().(*ethereum.BeaconWrapper); ok && node.IsHealthy() {
 					// Create a cancellable context for the summary
 					summaryCtx, cancel := context.WithCancel(ctx)
 					instance.summaryCancel = cancel
@@ -146,17 +169,33 @@ func (a *Application) monitorBeaconInstance(ctx context.Context, instance *Beaco
 				}
 			}
 		case <-reconnectChan:
-			// Handle reconnection signal
-			if reconnectChan != nil {
-				if err := instance.RestartWithoutSingleAttestation(ctx); err != nil {
-					a.log.WithError(err).WithField("trace_id", instance.traceID).Error(
-						"Failed to restart beacon without single_attestation",
-					)
-				}
+			restarted, err := instance.restartWithoutSingleAttestation(ctx)
+			if err != nil {
+				a.log.WithError(err).WithField("trace_id", instance.traceID).Error(
+					"Failed to restart beacon without single_attestation",
+				)
+			}
 
-				// Exit this monitoring goroutine as a new one will be started by restart process.
+			// A restart starts a new monitoring goroutine for the replacement node.
+			if restarted {
 				return
 			}
+
+			// The current node keeps running; stop reacting to the closed channel.
+			reconnectChan = nil
+		case <-resubscribeChan:
+			restarted, err := instance.resubscribe(ctx)
+			if err != nil {
+				a.log.WithError(err).WithField("trace_id", instance.traceID).Error(
+					"Failed to restart beacon to update its subscriptions",
+				)
+			}
+
+			if restarted {
+				return
+			}
+
+			resubscribeChan = nil
 		}
 	}
 }
@@ -178,8 +217,12 @@ func (a *Application) connectBeacons(ctx context.Context) error {
 
 	// Connect to all beacon nodes concurrently
 	for traceID, instance := range a.beaconNodes {
+		a.connectWG.Add(1)
+
 		go func(traceID string, instance *BeaconNodeInstance) {
-			err := instance.Node.Start(ctx)
+			defer a.connectWG.Done()
+
+			err := instance.node().Start(ctx)
 			if err != nil {
 				errChan <- fmt.Errorf("failed to connect to beacon %s: %w", traceID, err)
 

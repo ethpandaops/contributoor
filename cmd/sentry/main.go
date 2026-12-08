@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	contr "github.com/ethpandaops/contributoor/internal/contributoor"
 	"github.com/ethpandaops/contributoor/pkg/application"
@@ -16,6 +17,9 @@ import (
 )
 
 var log = logrus.New()
+
+// shutdownTimeout bounds how long the application may take to stop.
+const shutdownTimeout = 15 * time.Second
 
 func main() {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -91,7 +95,7 @@ func main() {
 			},
 			&cli.StringFlag{
 				Name:     flagPassword,
-				Usage:    "password for the output server",
+				Usage:    "password for the output server (visible to other local users in the process list; prefer CONTRIBUTOOR_PASSWORD)",
 				Value:    "",
 				Required: false,
 			},
@@ -212,8 +216,11 @@ func main() {
 			// Wait for shutdown
 			<-ctx.Done()
 
-			// Stop application
-			if err := app.Stop(context.Background()); err != nil {
+			// Stop application, bounded so a stuck beacon or sink cannot hang shutdown.
+			stopCtx, stopCancel := context.WithTimeout(context.Background(), shutdownTimeout)
+			defer stopCancel()
+
+			if err := app.Stop(stopCtx); err != nil {
 				log.WithError(err).Error("Failed to stop application")
 			}
 

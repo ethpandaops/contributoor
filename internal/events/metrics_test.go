@@ -17,6 +17,19 @@ func TestNewMetrics(t *testing.T) {
 	assert.NotNil(t, metrics.decoratedEventTotal)
 }
 
+func TestNewMetrics_SameNamespaceSharesCounter(t *testing.T) {
+	prometheus.DefaultRegisterer = prometheus.NewRegistry()
+
+	first := NewMetrics("restarted")
+	first.AddDecoratedEvent(2, "head", "1")
+
+	// A restarted beacon registers the same namespace again.
+	second := NewMetrics("restarted")
+	second.AddDecoratedEvent(3, "head", "1")
+
+	assert.Equal(t, float64(5), testutil.ToFloat64(first.decoratedEventTotal.WithLabelValues("head", "1")))
+}
+
 func TestMetrics_AddDecoratedEvent(t *testing.T) {
 	prometheus.DefaultRegisterer = prometheus.NewRegistry()
 

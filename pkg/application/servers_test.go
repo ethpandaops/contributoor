@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"testing"
 	"time"
@@ -179,4 +180,25 @@ func TestStopServers(t *testing.T) {
 	}
 
 	assert.Error(t, err)
+}
+
+func TestStartServerFailsWhenAddressInUse(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	defer listener.Close()
+
+	cfg := config.NewDefaultConfig()
+	cfg.MetricsAddress = listener.Addr().String()
+	cfg.HealthCheckAddress = listener.Addr().String()
+
+	app := &Application{
+		config:      cfg,
+		log:         logrus.New(),
+		servers:     &ServerManager{},
+		beaconNodes: make(map[string]*BeaconNodeInstance),
+	}
+
+	assert.Error(t, app.startMetricsServer())
+	assert.Error(t, app.startHealthCheckServer())
 }

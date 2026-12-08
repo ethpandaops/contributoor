@@ -666,3 +666,102 @@ func TestTopicManager_MismatchDetectionExcludesNotSelectedSubnets(t *testing.T) 
 		t.Fatal("Expected reconnection when non-advertised subnets exceed high water mark")
 	}
 }
+
+func TestTopicManager_SubnetRefresh(t *testing.T) {
+	newManager := func(subnets []int) ethereum.TopicManager {
+		tm := ethereum.NewTopicManager(logrus.New(), &ethereum.TopicConfig{
+			AllTopics:             []string{ethereum.TopicHead, ethereum.TopicSingleAttestation},
+			OptInTopics:           []string{ethereum.TopicSingleAttestation},
+			AttestationEnabled:    true,
+			AttestationMaxSubnets: 2,
+		})
+
+		if subnets != nil {
+			tm.RegisterCondition(ethereum.TopicSingleAttestation, ethereum.CreateAttestationSubnetCondition(len(subnets), 2))
+			tm.SetAdvertisedSubnets(subnets)
+		}
+
+		tm.GetEnabledTopics(context.Background())
+
+		return tm
+	}
+
+	refresh := func(t *testing.T, tm ethereum.TopicManager, subnets []int) {
+		t.Helper()
+
+		fetched := make(chan struct{}, 1)
+
+		tm.StartSubnetRefresh(context.Background(), time.Millisecond, func() []int {
+			select {
+			case fetched <- struct{}{}:
+			default:
+			}
+
+			return subnets
+		})
+		t.Cleanup(tm.StopSubnetRefresh)
+
+		<-fetched
+		<-fetched // The first refresh has been applied once a second fetch starts.
+	}
+
+	isClosed := func(ch <-chan struct{}) bool {
+		select {
+		case <-ch:
+			return true
+		default:
+			return false
+		}
+	}
+
+	t.Run("empty subnets clear the selected subnet", func(t *testing.T) {
+		tm := newManager([]int{7})
+		require.True(t, tm.IsActiveSubnet(7))
+
+		refresh(t, tm, []int{})
+
+		assert.False(t, tm.IsActiveSubnet(7))
+	})
+
+	t.Run("failed fetch keeps the selected subnet", func(t *testing.T) {
+		tm := newManager([]int{7})
+
+		refresh(t, tm, nil)
+
+		assert.True(t, tm.IsActiveSubnet(7))
+		assert.False(t, isClosed(tm.NeedsResubscribe()))
+	})
+
+	t.Run("subnets learned after startup resubscribe", func(t *testing.T) {
+		tm := newManager(nil)
+
+		refresh(t, tm, []int{3})
+
+		assert.True(t, isClosed(tm.NeedsResubscribe()))
+	})
+
+	t.Run("too many subnets resubscribe without attestations", func(t *testing.T) {
+		tm := newManager([]int{3})
+
+		refresh(t, tm, []int{3, 9, 12})
+
+		assert.True(t, isClosed(tm.NeedsResubscribe()))
+	})
+
+	t.Run("unchanged eligibility does not resubscribe", func(t *testing.T) {
+		tm := newManager([]int{3})
+
+		refresh(t, tm, []int{4, 5})
+
+		assert.False(t, isClosed(tm.NeedsResubscribe()))
+	})
+
+	t.Run("excluded topic never resubscribes", func(t *testing.T) {
+		tm := newManager(nil)
+		tm.ExcludeTopic(ethereum.TopicSingleAttestation)
+
+		refresh(t, tm, []int{3})
+
+		assert.False(t, isClosed(tm.NeedsResubscribe()))
+	})
+}

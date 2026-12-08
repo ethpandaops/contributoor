@@ -17,13 +17,19 @@ import (
 
 //go:generate mockgen -package mock -destination mock/node_identity.mock.go github.com/ethpandaops/contributoor/pkg/ethereum NodeIdentity
 
+// maxIdentityResponseBytes caps how much of the identity response is read.
+// A real response is a few kilobytes.
+const maxIdentityResponseBytes = 1 << 20
+
 // NodeIdentity provides access to beacon node identity information.
 type NodeIdentity interface {
 	// Start fetches and stores the node identity.
 	Start(ctx context.Context) error
 	// Stop performs cleanup.
 	Stop() error
-	// GetAttnets returns the list of subscribed attestation subnet IDs.
+	// GetAttnets returns the list of subscribed attestation subnet IDs. It returns
+	// nil when the subnets are unknown, and an empty slice when the node
+	// advertises none.
 	GetAttnets() []int
 }
 
@@ -113,6 +119,10 @@ func (n *nodeIdentity) GetAttnets() []int {
 		return nil
 	}
 
+	if subnets == nil {
+		return []int{}
+	}
+
 	return subnets
 }
 
@@ -137,14 +147,16 @@ func (n *nodeIdentity) fetchIdentity(ctx context.Context) (*NodeIdentityData, er
 
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+	body := io.LimitReader(resp.Body, maxIdentityResponseBytes)
 
-		return nil, fmt.Errorf("unexpected status code %d: %s", resp.StatusCode, string(body))
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(body, 1024))
+
+		return nil, fmt.Errorf("unexpected status code %d: %s", resp.StatusCode, string(msg))
 	}
 
 	var identityResp nodeIdentityFullResponse
-	if err := json.NewDecoder(resp.Body).Decode(&identityResp); err != nil {
+	if err := json.NewDecoder(body).Decode(&identityResp); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
 

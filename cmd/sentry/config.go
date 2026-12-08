@@ -151,6 +151,11 @@ func applyOutputServerCredentials(cfg *config.Config, c *cli.Context) error {
 	// CLI flags override env vars for credentials
 	if c.String(flagUsername) != "" || c.String(flagPassword) != "" {
 		log.Infof("Overriding output server credentials from CLI")
+
+		if c.String(flagPassword) != "" {
+			log.Warn("The --password flag is visible to other local users in the process list; prefer CONTRIBUTOOR_PASSWORD")
+		}
+
 		cfg.SetOutputServerCredentials(
 			base64.StdEncoding.EncodeToString(
 				fmt.Appendf(nil, "%s:%s", c.String(flagUsername), c.String(flagPassword)),
