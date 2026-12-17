@@ -1,6 +1,7 @@
 package events
 
 import (
+	"sync"
 	"time"
 
 	"github.com/jellydator/ttlcache/v3"
@@ -11,7 +12,7 @@ type DuplicateCache struct {
 	BeaconETHV1EventsBlockGossip         *ttlcache.Cache[string, time.Time]
 	BeaconETHV1EventsChainReorg          *ttlcache.Cache[string, time.Time]
 	BeaconETHV1EventsFinalizedCheckpoint *ttlcache.Cache[string, time.Time]
-	BeaconETHV1EventsHead                *ttlcache.Cache[string, time.Time]
+	BeaconETHV1EventsHead                *LatestHead
 	BeaconETHV1EventsAttestationV2       *ttlcache.Cache[string, time.Time]
 	BeaconETHV1EventsDataColumnSidecar   *ttlcache.Cache[string, time.Time]
 	BeaconETHV1EventsFastConfirmation    *ttlcache.Cache[string, time.Time]
@@ -45,9 +46,7 @@ func NewDuplicateCache() *DuplicateCache {
 		BeaconETHV1EventsFinalizedCheckpoint: ttlcache.New(
 			ttlcache.WithTTL[string, time.Time](TTL),
 		),
-		BeaconETHV1EventsHead: ttlcache.New(
-			ttlcache.WithTTL[string, time.Time](TTL),
-		),
+		BeaconETHV1EventsHead: &LatestHead{},
 		BeaconETHV1EventsAttestationV2: ttlcache.New(
 			ttlcache.WithTTL[string, time.Time](TTL),
 		),
@@ -86,7 +85,6 @@ func (d *DuplicateCache) Start() {
 	go d.BeaconETHV1EventsBlockGossip.Start()
 	go d.BeaconETHV1EventsChainReorg.Start()
 	go d.BeaconETHV1EventsFinalizedCheckpoint.Start()
-	go d.BeaconETHV1EventsHead.Start()
 	go d.BeaconETHV1EventsAttestationV2.Start()
 	go d.BeaconETHV1EventsDataColumnSidecar.Start()
 	go d.BeaconETHV1EventsFastConfirmation.Start()
@@ -97,4 +95,24 @@ func (d *DuplicateCache) Start() {
 	go d.BeaconETHV1EventsExecutionPayloadBid.Start()
 	go d.BeaconETHV1EventsPayloadAttestation.Start()
 	go d.BeaconETHV1EventsProposerPreferences.Start()
+}
+
+// LatestHead remembers the last head event a beacon node sent, so a repeat of
+// it can be dropped while a return to an earlier head is still sent.
+type LatestHead struct {
+	mu   sync.Mutex
+	hash uint64
+	set  bool
+}
+
+// Repeats records hash as the latest head and reports whether it equals the
+// head recorded before it.
+func (l *LatestHead) Repeats(hash uint64) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	repeats := l.set && l.hash == hash
+	l.hash, l.set = hash, true
+
+	return repeats
 }

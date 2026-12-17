@@ -2,7 +2,6 @@ package v1
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/ethpandaops/contributoor/internal/events"
@@ -10,7 +9,6 @@ import (
 	xatuethv1 "github.com/ethpandaops/xatu/v2/pkg/proto/eth/v1"
 	"github.com/ethpandaops/xatu/v2/pkg/proto/xatu"
 	"github.com/google/uuid"
-	"github.com/jellydator/ttlcache/v3"
 	"github.com/mitchellh/hashstructure/v2"
 	"github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -23,14 +21,14 @@ type HeadEvent struct {
 	log      logrus.FieldLogger
 	data     *eth2v1.HeadEvent
 	beacon   events.BeaconDataProvider
-	cache    *ttlcache.Cache[string, time.Time]
+	cache    *events.LatestHead
 	recvTime time.Time
 }
 
 func NewHeadEvent(
 	log logrus.FieldLogger,
 	beacon events.BeaconDataProvider,
-	cache *ttlcache.Cache[string, time.Time],
+	cache *events.LatestHead,
 	meta *xatu.Meta,
 	data *eth2v1.HeadEvent,
 	recvTime time.Time,
@@ -121,12 +119,10 @@ func (e *HeadEvent) Ignore(ctx context.Context) (bool, error) {
 		return true, err
 	}
 
-	item, retrieved := e.cache.GetOrSet(fmt.Sprint(hash), e.recvTime, ttlcache.WithTTL[string, time.Time](ttlcache.DefaultTTL))
-	if retrieved {
+	if e.cache.Repeats(hash) {
 		e.log.WithFields(logrus.Fields{
-			logFieldHash:               hash,
-			logFieldTimeSinceFirstItem: time.Since(item.Value()),
-			logFieldSlot:               e.data.Slot,
+			logFieldHash: hash,
+			logFieldSlot: e.data.Slot,
 		}).Debug("Duplicate head event received")
 
 		return true, nil

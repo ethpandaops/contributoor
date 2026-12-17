@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethpandaops/contributoor/internal/events"
 	"github.com/ethpandaops/contributoor/internal/events/mock"
 	"github.com/ethpandaops/ethwallclock"
 	eth2v1 "github.com/ethpandaops/go-eth2-client/api/v1"
 	"github.com/ethpandaops/go-eth2-client/spec/phase0"
 	"github.com/ethpandaops/xatu/v2/pkg/proto/xatu"
-	"github.com/jellydator/ttlcache/v3"
 	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -28,7 +28,7 @@ func TestHeadEvent_Decorated(t *testing.T) {
 		epoch      = uint64(3)
 		mockSlot   = ethwallclock.NewSlot(slot, now.Add(-10*time.Second), now)
 		mockEpoch  = ethwallclock.NewEpoch(epoch, now.Add(-5*time.Minute), now)
-		cache      = ttlcache.New[string, time.Time]() // Create a new cache for testing
+		cache      = &events.LatestHead{}
 	)
 
 	mockBeacon.EXPECT().GetSlot(slot).Return(mockSlot)
@@ -83,7 +83,7 @@ func TestHeadEvent_Ignore(t *testing.T) {
 		slot       = uint64(123)
 		mockBeacon = mock.NewMockBeaconDataProvider(ctrl)
 		blockRoot  = phase0.Root{0x1}
-		cache      = ttlcache.New[string, time.Time]()
+		cache      = &events.LatestHead{}
 	)
 
 	head := &eth2v1.HeadEvent{
@@ -148,5 +148,25 @@ func TestHeadEvent_Ignore(t *testing.T) {
 		ignore, err = event.Ignore(context.Background())
 		require.NoError(t, err)
 		require.True(t, ignore)
+	})
+
+	t.Run("return to an earlier head", func(t *testing.T) {
+		mockBeacon.EXPECT().Synced(gomock.Any()).Return(nil).Times(4)
+		mockBeacon.EXPECT().IsSlotFromUnexpectedNetwork(gomock.Any()).Return(false).Times(4)
+
+		latest := &events.LatestHead{}
+		other := &eth2v1.HeadEvent{Slot: phase0.Slot(slot + 1), Block: phase0.Root{0x2}}
+		ignored := func(h *eth2v1.HeadEvent) bool {
+			ignore, err := NewHeadEvent(logrus.New(), mockBeacon, latest, &xatu.Meta{Client: &xatu.ClientMeta{}}, h, now).
+				Ignore(context.Background())
+			require.NoError(t, err)
+
+			return ignore
+		}
+
+		require.False(t, ignored(head))
+		require.False(t, ignored(other))
+		require.False(t, ignored(head))
+		require.True(t, ignored(head))
 	})
 }

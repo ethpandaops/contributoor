@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethpandaops/contributoor/internal/events"
 	"github.com/ethpandaops/contributoor/internal/events/mock"
 	"github.com/ethpandaops/ethwallclock"
 	eth2v1 "github.com/ethpandaops/go-eth2-client/api/v1"
@@ -41,7 +42,7 @@ func TestExecutionOptimistic_Forwarded(t *testing.T) {
 	meta := func() *xatu.Meta { return &xatu.Meta{Client: &xatu.ClientMeta{}} }
 	cache := ttlcache.New[string, time.Time]()
 
-	head := NewHeadEvent(logrus.New(), nil, cache, meta(), &eth2v1.HeadEvent{Slot: 10, ExecutionOptimistic: true}, time.Now())
+	head := NewHeadEvent(logrus.New(), nil, &events.LatestHead{}, meta(), &eth2v1.HeadEvent{Slot: 10, ExecutionOptimistic: true}, time.Now())
 	require.True(t, head.Decorated().GetEthV1EventsHeadV2().GetExecutionOptimistic())
 
 	checkpoint := NewFinalizedCheckpointEvent(logrus.New(), nil, cache, meta(), &eth2v1.FinalizedCheckpointEvent{Epoch: 2, ExecutionOptimistic: true}, time.Now())
